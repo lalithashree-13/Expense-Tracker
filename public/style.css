@@ -27,3 +27,7 @@ nav{display:flex;background:#fff;border-top:1px solid #d5e1de}
 nav button{flex:1;padding:8px 0 10px;color:#5b706c}
 nav span{display:block;font-size:.75rem}
 nav .active{color:#0f5c4d;font-weight:700;background:#e3efec}
+header{display:flex;justify-content:space-between;align-items:center}
+#logout{font-size:.9rem}
+#auth{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:#f4f8f7}
+#authForm{width:100%;max-width:340px}

@@ -1,113 +1,90 @@
-let transactions = [];
-const $ = id => document.getElementById(id);
-const API = "/api/transactions";
+const express = require("express");
+const mongoose = require("mongoose");
+const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
+const crypto = require("crypto");
 
-async function request(url, options) {
-  const res = await fetch(url, options);
-  if (!res.ok) throw new Error("Request failed: " + res.status);
-  return res.status === 204 ? null : res.json();
+// Without JWT_SECRET set, users must log in again after each restart
+const SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString("hex");
+
+const app = express();
+app.use(express.json());
+app.use(express.static("public")); // frontend files
+
+const User = mongoose.model("User", new mongoose.Schema({
+  email: { type: String, required: true, unique: true },
+  password: { type: String, required: true }
+}));
+
+const Transaction = mongoose.model("Transaction", new mongoose.Schema({
+  user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+  text: { type: String, required: true, trim: true },
+  amount: { type: Number, required: true },
+  category: { type: String, default: "Other" }
+}, { timestamps: true }));
+
+function credentials(body = {}) {
+  const { email, password } = body;
+  if (typeof email !== "string" || typeof password !== "string") return null;
+  return { email: email.trim().toLowerCase(), password };
 }
+const token = user => jwt.sign({ id: user.id }, SECRET, { expiresIn: "7d" });
 
-async function loadData() {
+app.post("/api/signup", async (req, res) => {
+  const c = credentials(req.body);
+  if (!c || !c.email.includes("@") || c.password.length < 8) {
+    return res.status(400).json({ error: "Enter a valid email and a password of 8+ characters" });
+  }
   try {
-    const data = await request(API);
-    transactions = data.map(t => ({ ...t, id: t._id }));
-    render();
-  } catch {
-    alert("Data load aagala. Server run aagudha-nu paarunga.");
+    const user = await User.create({ email: c.email, password: await bcrypt.hash(c.password, 10) });
+    res.status(201).json({ token: token(user) });
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: "Email already registered" });
+    throw err;
   }
-}
-const money = n => (n < 0 ? "-" : "") + "₹" + Math.abs(n).toLocaleString("en-IN");
+});
 
-function el(tag, text, cls) {
-  const e = document.createElement(tag);
-  e.textContent = text;
-  if (cls) e.className = cls;
-  return e;
-}
-
-function showPage(page) {
-  document.querySelectorAll("section").forEach(s => s.hidden = s.id !== page);
-  document.querySelectorAll("nav button").forEach(b => {
-    b.classList.toggle("active", b.dataset.page === page);
-    if (b.dataset.page === page) $("title").textContent = b.querySelector("span").textContent;
-  });
-}
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => showPage(b.dataset.page));
-
-function row(t, canDelete) {
-  const li = el("li", "");
-  const info = el("div", t.text);
-  info.append(el("small", t.category || "Other"));
-  li.append(info, el("span", money(t.amount), t.amount > 0 ? "plus" : "minus"));
-  if (canDelete) {
-    const del = el("button", "❌");
-    del.setAttribute("aria-label", "Delete " + t.text);
-    del.onclick = async () => {
-      if (!confirm("Delete " + t.text + "?")) return;
-      try {
-        await request(API + "/" + t.id, { method: "DELETE" });
-        await loadData();
-      } catch {
-        alert("Delete aagala. Marubadiyum try pannunga.");
-      }
-    };
-    li.append(del);
+app.post("/api/login", async (req, res) => {
+  const c = credentials(req.body);
+  const user = c && await User.findOne({ email: c.email });
+  if (!user || !(await bcrypt.compare(c.password, user.password))) {
+    return res.status(401).json({ error: "Wrong email or password" });
   }
-  return li;
-}
+  res.json({ token: token(user) });
+});
 
-function renderList() {
-  const q = $("search").value.toLowerCase();
-  const found = transactions.filter(t => (t.text + " " + (t.category || "")).toLowerCase().includes(q));
-  $("list").replaceChildren(...found.slice().reverse().map(t => row(t, true)));
-}
-
-function render() {
-  let income = 0, expense = 0;
-  const totals = {};
-  transactions.forEach(t => {
-    if (t.amount > 0) income += t.amount;
-    else {
-      expense -= t.amount;
-      const c = t.category || "Other";
-      totals[c] = (totals[c] || 0) - t.amount;
-    }
-  });
-  $("balance").textContent = money(income - expense);
-  $("income").textContent = money(income);
-  $("expense").textContent = money(expense);
-  $("recent").replaceChildren(...transactions.slice(-3).reverse().map(t => row(t, false)));
-  renderList();
-
-  $("bars").replaceChildren(...Object.entries(totals).sort((a, b) => b[1] - a[1]).map(([name, sum]) => {
-    const box = el("p", name + ": " + money(sum), "bar");
-    const bar = el("div", "");
-    bar.style.width = (sum / expense * 100) + "%";
-    box.append(bar);
-    return box;
-  }));
-  if (!expense) $("bars").textContent = "No expenses yet. Add one to see the chart.";
-}
-
-$("search").oninput = renderList;
-$("form").onsubmit = async e => {
-  e.preventDefault();
-  const text = $("text").value.trim();
-  const amount = Number($("amount").value);
-  if (!text || !(amount > 0)) return alert("Enter a description and amount");
-  const sign = Number(new FormData(e.target).get("type"));
+// Every transaction route below needs a valid token
+app.use("/api/transactions", (req, res, next) => {
   try {
-    await request(API, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, amount: sign * amount, category: $("category").value })
-    });
-    e.target.reset();
-    showPage("home");
-    await loadData();
+    req.userId = jwt.verify((req.headers.authorization || "").split(" ")[1], SECRET).id;
+    next();
   } catch {
-    alert("Save aagala. Server run aagudha-nu paarunga.");
+    res.status(401).json({ error: "Please log in" });
   }
-};
-loadData();
+});
+
+app.get("/api/transactions", async (req, res) => {
+  res.json(await Transaction.find({ user: req.userId }).sort({ createdAt: 1 }));
+});
+
+app.post("/api/transactions", async (req, res) => {
+  try {
+    const { text, amount, category } = req.body || {};
+    res.status(201).json(await Transaction.create({ user: req.userId, text, amount, category }));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete("/api/transactions/:id", async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({ error: "Invalid id" });
+  }
+  const found = await Transaction.findOneAndDelete({ _id: req.params.id, user: req.userId });
+  res.status(found ? 204 : 404).end();
+});
+
+const url = process.env.MONGO_URL || "mongodb://127.0.0.1:27017/expenses";
+mongoose.connect(url)
+  .then(() => app.listen(5000, "127.0.0.1", () => console.log("http://127.0.0.1:5000")))
+  .catch(err => console.error("MongoDB connection failed:", err.message));

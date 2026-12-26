@@ -3,9 +3,14 @@ const $ = id => document.getElementById(id);
 const API = "/api/transactions";
 
 async function request(url, options) {
-  const res = await fetch(url, options);
-  if (!res.ok) throw new Error("Request failed: " + res.status);
-  return res.status === 204 ? null : res.json();
+  const token = localStorage.getItem("token");
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = "Bearer " + token;
+  const res = await fetch(url, { ...options, headers });
+  if (res.status === 401 && token) logout();
+  const data = res.status === 204 ? null : await res.json();
+  if (!res.ok) throw new Error(data.error || "Request failed");
+  return data;
 }
 
 async function loadData() {
@@ -14,7 +19,7 @@ async function loadData() {
     transactions = data.map(t => ({ ...t, id: t._id }));
     render();
   } catch {
-    alert("Data load aagala. Server run aagudha-nu paarunga.");
+    alert("Could not load data. Please check that the server is running.");
   }
 }
 const money = n => (n < 0 ? "-" : "") + "₹" + Math.abs(n).toLocaleString("en-IN");
@@ -49,7 +54,7 @@ function row(t, canDelete) {
         await request(API + "/" + t.id, { method: "DELETE" });
         await loadData();
       } catch {
-        alert("Delete aagala. Marubadiyum try pannunga.");
+        alert("Could not delete the transaction. Please try again.");
       }
     };
     li.append(del);
@@ -100,14 +105,46 @@ $("form").onsubmit = async e => {
   try {
     await request(API, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text, amount: sign * amount, category: $("category").value })
     });
     e.target.reset();
     showPage("home");
     await loadData();
   } catch {
-    alert("Save aagala. Server run aagudha-nu paarunga.");
+    alert("Could not save the transaction. Please check that the server is running.");
   }
 };
-loadData();
+function logout() {
+  localStorage.removeItem("token");
+  transactions = [];
+  $("form").reset();
+  $("search").value = "";
+  render();
+  showPage("home");
+  $("auth").hidden = false;
+}
+
+async function signIn(path) {
+  if (!$("authForm").reportValidity()) return;
+  try {
+    const { token } = await request("/api/" + path, {
+      method: "POST",
+      body: JSON.stringify({ email: $("email").value, password: $("password").value })
+    });
+    localStorage.setItem("token", token);
+    $("authForm").reset();
+    $("auth").hidden = true;
+    await loadData();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+$("authForm").onsubmit = e => { e.preventDefault(); signIn("login"); };
+$("signup").onclick = () => signIn("signup");
+$("logout").onclick = logout;
+
+if (localStorage.getItem("token")) {
+  $("auth").hidden = true;
+  loadData();
+}

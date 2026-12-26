@@ -8,7 +8,16 @@
 </head>
 <body>
 <div class="app">
-  <header id="title">Home</header>
+  <div id="auth">
+    <form id="authForm">
+      <h1>Expense Tracker</h1>
+      <input id="email" type="email" placeholder="Email" aria-label="Email" required>
+      <input id="password" type="password" placeholder="Password (8+ characters)" aria-label="Password" minlength="8" required>
+      <button class="primary">Log in</button>
+      <button type="button" id="signup">Create account</button>
+    </form>
+  </div>
+  <header><span id="title">Home</span><button id="logout">Log out</button></header>
   <main>
     <section id="home">
       <div class="card">
